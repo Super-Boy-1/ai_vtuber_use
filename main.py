@@ -47,7 +47,7 @@ if PROMPT:
 # ---------------------------------------------------------------------------
 # 2. 初始化核心資源 – tools, ASR, TTS, Agent
 # Initialise shared components -------------------------------------------------
-tools = []
+tools = list(TOOLS_PACKAGE.get("agent",[]))
 asr   = ASR(model_name=ASR_MODEL)                                 # uses default model download logic
 tts   = TTSInterface(
     cuda=True,
