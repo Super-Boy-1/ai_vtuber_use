@@ -1,7 +1,10 @@
+import logging
 import os
-from typing import List,Dict
+from contextlib import asynccontextmanager
 from pathlib import Path
 from importlib.metadata import version
+from typing import AsyncIterator, Dict, List
+
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import StreamingResponse
 # 添加 CORS 中间件以允许跨域请求
@@ -53,6 +56,22 @@ tts   = TTSInterface(
 # ---------------------------------------------------------------------------
 # 3. FastAPI 應用程式設定
 # ---------------------------------------------------------------------------
+async def on_shutdown() -> None:
+    """Add custom cleanup logic here; this runs when the server shuts down."""
+    logging.getLogger(__name__).info("FastAPI server is shutting down")
+    for user_id, user_ai in agent_pools.items():
+        print(f"正在將使用者 {user_id} 的Agent關閉，並將最後記憶轉入長期記憶...")
+        user_ai.agent.close()
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    try:
+        yield
+    finally:
+        await on_shutdown()
+
+
 app = FastAPI(
     title="AI VTuber 後端伺服器",
     version=version('ai_vtuber'),
@@ -60,6 +79,7 @@ app = FastAPI(
         "提供工具、語音辨識、文字轉語音與 LLM Agent 的 API，\n"
         "所有核心物件在啟動時已載入，可直接於路由中呼叫。"
     ),
+    lifespan=lifespan,
 )
 
 # Configure CORS to allow any origin (adjust as needed for production)
