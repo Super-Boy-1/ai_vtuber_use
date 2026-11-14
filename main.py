@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import StreamingResponse
 # 添加 CORS 中间件以允许跨域请求
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel , ConfigDict
 from dotenv import load_dotenv
 import soundfile as sf
 import numpy as np
@@ -93,6 +93,7 @@ app.add_middleware(
 )
 
 class UserAI(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
     id: str
     agent: agent
     memory: SqlMemory
