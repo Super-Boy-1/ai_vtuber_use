@@ -14,6 +14,7 @@ from dotenv import load_dotenv
 # 導入核心模組
 from ai_vtuber import TOOLS_PACKAGE, agent, SqlMemory,MemoryEntry
 from .web_search import OpenSerpSearchTool
+from .backup_service import backup_user, backup_all
 
 # ---------------------------------------------------------------------------
 # 1. 載入環境變數（從專案根目錄的 .env 明確載入）
@@ -29,6 +30,7 @@ AGENT_MODEL = os.getenv("AGENT_MODEL", "qwen2.5:7b" if AGENT_MODEL_TYPE == "olla
 PROMPT = os.getenv("PROMPT", None)
 MAX_MEMORY_ROUNDS = int(os.getenv("MAX_MEMORY_ROUNDS", 20))
 MEMORY_ROOT_PATH: Path = Path(os.getenv("MEMORY_ROOT_PATH", (ROOT_PATH / "memory")))
+BACKUP_ROOT_PATH: Path = Path(os.getenv("BACKUP_ROOT_PATH", (ROOT_PATH / "backup")))
 MEMORY_MODEL_TYPE = os.getenv("MEMORY_MODEL_TYPE", "ollama")
 MEMORY_MODEL = os.getenv("MEMORY_MODEL", "qwen3:4b-instruct-2507-q4_K_M" if AGENT_MODEL_TYPE == "ollama" else "http://localhost:8000/v1")  
 OPEN_SERP_API_URL = os.getenv("OPEN_SERP_API_URL")
@@ -116,7 +118,7 @@ app.add_middleware(
 # 4. 請求模型定義
 # ---------------------------------------------------------------------------
 class ChatRequest(BaseModel):
-    """聊天請求模型"""
+    """聊天請求模型（必須先登入，使用者不存在時回 404）"""
     user_id: str
     text: str
 
@@ -134,40 +136,59 @@ async def save_short_term_memory(memory: List[Dict[str, str]]) -> str:
     """把 memory 從 List[Dict[str,str]]的結構化資料壓縮成字串"""
     return json.dumps(memory, ensure_ascii=False)
 
+
+async def create_user_ai(user_id: str) -> UserAI:
+    """建立使用者的 Agent 資源：SqlMemory、agent，並載入資料庫中的短期記憶"""
+    user_dir_path: Path = MEMORY_ROOT_PATH / user_id
+    user_dir_path.mkdir(parents=True, exist_ok=True)
+    db_path: Path = user_dir_path / "memory.sqlite"
+
+    memory = SqlMemory(
+        **memory_kwargs,
+        db_path=db_path,
+        engine_type=MEMORY_MODEL_TYPE, #type: ignore
+    )    
+
+    ai = agent(
+        **agent_kwargs,
+        engine_type=AGENT_MODEL_TYPE, #type: ignore
+        tools=tools,
+        max_memory_rounds=MAX_MEMORY_ROUNDS,
+        long_term_memory=memory
+    )
+
+    last_term_memory = memory.query_memory(LAST_TERM_MEMORY_KEY)
+    if last_term_memory:
+        ai.memory = await load_short_term_memory(last_term_memory[0].get("content",""))
+
+    return UserAI(
+        id=user_id,
+        agent=ai,
+        memory=memory
+    )
+
+
+@app.post("/users/{user_id}/login")
+async def login_user(user_id: str):
+    """登入使用者（建立 Agent 資源；重複登入為 idempotent，直接沿用既有 session）"""
+    if user_id in agent_pools:
+        return {"status": "ok", "message": f"使用者 {user_id} 已登入", "already_logged_in": True}
+    try:
+        agent_pools[user_id] = await create_user_ai(user_id)
+        return {"status": "ok", "message": f"使用者 {user_id} 已登入", "already_logged_in": False}
+    except Exception as e:
+        logging.error(f"登入使用者失敗：{str(e)}")
+        raise HTTPException(status_code=500, detail=f"登入失敗：{str(e)}")
+
+
 @app.post("/chat")
 async def chat_api(req: ChatRequest):
-    """AI Agent 聊天接口"""
+    """AI Agent 聊天接口（必須先透過 /users/{user_id}/login 登入）"""
+    # 未登入直接使用 /chat 視為客戶端流程錯誤
+    if req.user_id not in agent_pools:
+        raise HTTPException(status_code=404, detail=f"使用者 {req.user_id} 尚未登入，請先呼叫 /users/{req.user_id}/login")
+
     try:
-        # 確認是否有身份 (沒有就創建或載入)
-        if req.user_id not in agent_pools:
-            user_dir_path: Path = MEMORY_ROOT_PATH / req.user_id
-            user_dir_path.mkdir(parents=True, exist_ok=True)
-            db_path: Path = user_dir_path / "memory.sqlite"
-            
-            memory = SqlMemory(
-                **memory_kwargs,
-                db_path=db_path,
-                engine_type=MEMORY_MODEL_TYPE, #type: ignore
-            )    
-            
-            ai = agent(
-                **agent_kwargs,
-                engine_type=AGENT_MODEL_TYPE, #type: ignore
-                tools=tools,
-                max_memory_rounds=MAX_MEMORY_ROUNDS,
-                long_term_memory=memory
-            )
-
-            last_term_memory = memory.query_memory(LAST_TERM_MEMORY_KEY)
-            if last_term_memory:
-                ai.memory = await load_short_term_memory(last_term_memory[0].get("content",""))
-            
-            agent_pools[req.user_id] = UserAI(
-                id=req.user_id, 
-                agent=ai, 
-                memory=memory
-            )
-
         # 推理並回傳
         response = agent_pools[req.user_id].agent.invoke(req.text)
         #更新短期記憶(資料庫中的)
@@ -236,4 +257,34 @@ async def list_active_users():
         "active_users": list(agent_pools.keys()),
         "count": len(agent_pools)
     }
+
+
+# ---------------------------------------------------------------------------
+# 8. 記憶備份接口
+# ---------------------------------------------------------------------------
+
+@app.post("/backup/all")
+async def backup_all_users():
+    """備份所有使用者（掃描 memory/ 目錄，含離線使用者）"""
+    try:
+        result = backup_all(MEMORY_ROOT_PATH, BACKUP_ROOT_PATH)
+        return result
+    except Exception as e:
+        logging.error(f"備份所有使用者失敗：{str(e)}")
+        raise HTTPException(status_code=500, detail=f"備份失敗：{str(e)}")
+
+
+@app.post("/backup/{user_id}")
+async def backup_one_user(user_id: str):
+    """備份單一使用者的記憶資料庫"""
+    try:
+        dst_path = backup_user(MEMORY_ROOT_PATH, BACKUP_ROOT_PATH, user_id)
+        if dst_path is None:
+            raise HTTPException(status_code=404, detail=f"使用者 {user_id} 不存在或沒有記憶資料庫")
+        return {"status": "ok", "user_id": user_id, "backup_path": str(dst_path)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logging.error(f"備份使用者 {user_id} 失敗：{str(e)}")
+        raise HTTPException(status_code=500, detail=f"備份失敗：{str(e)}")
 
