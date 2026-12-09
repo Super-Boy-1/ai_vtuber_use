@@ -1,5 +1,7 @@
-fastapi==0.110.*
-uvicorn[standard]==0.29.*
-python-dotenv==1.0.*
-# Core package that contains tools, ASR and TTS implementations
-ai_vtuber==0.2.*
+# AI VTuber 系統 - 模組化依賴管理
+# 請使用以下命令安裝依賴：
+#   完整系統：pip install -r requirements/main.txt
+#   個別服務：pip install -r requirements/asr.txt
+#   或使用管理腳本：python manage_requirements.py
+
+-r requirements/main.txt

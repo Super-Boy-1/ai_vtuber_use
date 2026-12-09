@@ -1,0 +1,6 @@
+# AI VTuber 系統 - 模組化依賴管理
+# 此檔案作為入口點，指向完整的依賴配置
+# 使用方式：pip install -r requirements/main.txt
+
+-r all.txt
+

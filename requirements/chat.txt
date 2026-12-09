@@ -1,0 +1,6 @@
+# Chat/LLM 服務特定依賴
+# 從 base.txt 引入基礎依賴
+-r base.txt
+
+ai_vtuber[server]==0.3.*  # Chat/LLM 功能套件
+openserp>=0.2,<0.3     # 網路搜尋功能

@@ -1,0 +1,7 @@
+# AI VTuber 完整系統依賴
+# 包含所有服務的需求
+-r base.txt
+-r asr.txt
+-r tts.txt
+-r chat.txt
+

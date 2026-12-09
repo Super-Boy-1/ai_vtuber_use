@@ -1,0 +1,5 @@
+# 基礎共同依賴 - 所有服務都需要的基本套件
+fastapi==0.110.*
+uvicorn[standard]==0.29.*
+python-dotenv==1.0.*
+pydantic==2.*

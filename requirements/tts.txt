@@ -1,0 +1,11 @@
+# TTS 服務特定依賴
+# 從 base.txt 引入基礎依賴
+-r base.txt
+
+# TTS 功能所需的額外套件
+ai_vtuber[tts]==0.3.*  # TTS 功能套件
+torch>=2.0.0           # GPU 支援 (CUDA)
+torchaudio>=2.0.0      # 音頻處理和生成
+soundfile>=0.12.0       # 音頻文件格式處理
+numpy>=1.24.0          # 數值計算
+
